@@ -2,7 +2,9 @@
 /* 끄적노트 — 날마다 이어 쓰기
    - 노트에 날짜만 한 줄로 적으면(예: 11/11, 11.11(수), 11월 11일) 전날까지 못 끝낸 할 일·전달사항을 바로 아래에 불러와 정리해 넣는다.
    - 불러온 일 가운데 우선순위를 아직 안 정한 것이 있으면 '우선순위 정하기' 창을 띄워 높음·보통·낮음을 고르게 한다.
-   - 불러온 줄은 기존 항목이라 Claude가 정리할 때 새 항목으로 만들지 않는다(app.js existingFor · claude.js 규칙). */
+   - 불러온 줄은 기존 항목이라 Claude가 정리할 때 새 항목으로 만들지 않는다(app.js existingFor · claude.js 규칙).
+   - 같은 날짜는 하루 한 번(노트가 둘이어도). 다른 날 미리 적어 불러온 날짜(예: 금요일에 월요일 날짜)를 그날 다시 적으면 그날 기준으로 다시 불러온다.
+     오늘 이미 불러온 날짜를 또 적으면 조용히 넘어가지 않고 알림(우선순위 · 여기에 다시 불러오기). 지난 달·가져온 노트도 알림(kk-v39) */
 window.KK = window.KK || {};
 
 (function () {
@@ -23,7 +25,7 @@ window.KK = window.KK || {};
   /* ---------- 날짜만 적은 줄 알아보기 ---------- */
   const DECO_L = /^[\s#■□▶▷►●○◆◇★☆※=\-–—*·•<[(【〈《「『]+/;
   const DECO_R = /[\s\]>】〉》」』=\-–—*·•:■□▶◀►●○◆◇★☆※]+$/;
-  const DOW_RE = '(?:\\(?\\s*[월화수목금토일](?:요일)?\\s*\\)?)?';
+  const DOW_RE = '(?:[(（]?\\s*[월화수목금토일](?:요일)?\\s*[)）]?)?'; // 전각 괄호（월）도
   const RES = [
     new RegExp('^(\\d{4})\\s*[.\\-/년]\\s*(\\d{1,2})\\s*[.\\-/월]\\s*(\\d{1,2})\\s*[.일]?\\s*' + DOW_RE + '$'),
     new RegExp('^(\\d{1,2})\\s*월\\s*(\\d{1,2})\\s*일?\\s*' + DOW_RE + '$'),
@@ -114,15 +116,63 @@ window.KK = window.KK || {};
     if (x) idle = setTimeout(() => { if (!composing && $('body').value === v && $('body').selectionStart === c) run(x, c, false); }, 2500);
   }
   $('body').addEventListener('compositionstart', () => { composing = true; });
-  $('body').addEventListener('compositionend', () => { composing = false; });
+  // 조합이 끝날 때도 다시 봄: 삼성 키보드는 마지막 글자(예: '11/30 월'의 '월')를 조합 중으로 두다가 입력 없이 끝내기도 함
+  $('body').addEventListener('compositionend', () => { composing = false; onInput(); });
 
-  // 이 날짜를 다른 노트에서 이미 불러왔는지
+  // 이 날짜를 어느 노트에서 이미 불러왔는지
   const takenBy = x => [...A().S.notes.values()].find(n => n.dailyCarry && n.dailyCarry[x]);
+  // 오늘 불러온 것만 '이미 불러옴'. 다른 날 미리 불러온 것(금요일에 월요일 날짜 등)은 그날 다시 불러옴
+  const loadedToday = (n, x) => ((n.dailyCarry[x].at || 0) >= D.parse(D.today()).getTime());
+  const takenToday = x => { const t = takenBy(x); return t && loadedToday(t, x) ? t : null; };
+  // 불러온 표시를 풀어 다시 불러오게 함. 그 노트에 적힌 목록 글은 그대로 두고, 기록은 다른 이름으로 남김
+  // (refs가 그 항목들을 계속 기존 항목으로 넘겨야 정리할 때 같은 일이 새로 생기지 않음)
+  function release(x) {
+    const t = takenBy(x);
+    if (!t) return;
+    const d = t.dailyCarry[x], ch = [];
+    (d.ids || []).forEach(id => { const i = A().S.items.get(id); if (i && (i.carryDays || []).includes(x)) { i.carryDays = i.carryDays.filter(v => v !== x); ch.push(i); } });
+    if (ch.length) db.putMany(ch);
+    delete t.dailyCarry[x];
+    if ((d.ids || []).length) t.dailyCarry[x + '@' + (d.at || 0)] = { at: d.at, ids: d.ids, text: '' };
+    if (t.id !== A().S.cur) { t.updatedAt = Date.now(); db.put(t); }
+  }
+  // 이 노트 본문에서 그 날짜 줄 바로 아래 자리(없으면 끝에 날짜 줄을 적고 그 아래)
+  function placeFor(x) {
+    const el = $('body'), v = el.value, lines = v.split('\n');
+    for (let i = lines.length - 1; i >= 0; i--) {
+      if (dateOfLine(lines[i]) !== x) continue;
+      const end = lines.slice(0, i + 1).join('\n').length, more = end < v.length;
+      return { pos: more ? end + 1 : end, afterBreak: more };
+    }
+    const cur = v.replace(/\s+$/, '');
+    el.value = (cur ? cur + '\n\n' : '') + dateLabel(x) + '\n';
+    A().bodyEdited();
+    return { pos: el.value.length, afterBreak: true };
+  }
+  function reload(x) {
+    if (!isRunning(A().curNote())) return;
+    release(x);
+    const p = placeFor(x);
+    run(x, p.pos, p.afterBreak);
+  }
 
   function run(x, pos, afterBreak) {
     const n = A().curNote();
-    if (!isRunning(n) || !inWindow(x)) return;
-    if (takenBy(x)) return; // 같은 날짜는 한 번만 (노트가 둘이어도)
+    if (!inWindow(x)) return; // 지난 기록을 옮겨 적는 날짜는 그대로
+    if (!isRunning(n)) {
+      if (n) toast((n.closed ? '지난 달 노트' : '삼성 노트에서 가져온 노트') + '에서는 못 끝낸 일을 불러오지 않아요 · 이번 달 노트에 날짜를 적어 주세요', null, null, 8000);
+      return;
+    }
+    const t = takenBy(x);
+    if (t && loadedToday(t, x)) { // 같은 날짜는 하루 한 번 (노트가 둘이어도) → 조용히 넘어가지 않고 알림
+      const d = t.dailyCarry[x], left = itemsOf(t, x).filter(i => !['done', 'cancel'].includes(i.status || 'todo')).length;
+      if (t.id !== n.id) toast(md(x) + ' 이어서 할 일은 오늘 이미 「' + KK.views.noteLabel(t) + '」 노트에 불러왔어요', '여기에 다시 불러오기', () => reload(x), 10000);
+      // 목록 머리줄까지 지웠으면 다시 불러오기
+      else if (d.text && !$('body').value.includes(HEAD + md(prevDay(x)) + '까지')) toast(md(x) + ' 이어서 할 일은 오늘 이 노트에 불러왔다가 지웠어요', '다시 불러오기', () => reload(x), 10000);
+      else toast(md(x) + ' 이어서 할 일은 오늘 이미 이 노트에 불러왔어요' + (left ? ' (' + left + '건)' : ''), left ? '우선순위' : null, () => openPri(n, x), 9000);
+      return;
+    }
+    if (t) release(x); // 다른 날 미리 불러온 것 → 오늘 기준으로 다시
     const list = sortList(carryList(x));
     n.dailyCarry = n.dailyCarry || {};
     n.dailyCarry[x] = { at: Date.now(), ids: list.map(i => i.id), text: '' };
@@ -142,16 +192,15 @@ window.KK = window.KK || {};
     afterLoad(n, x, list, hold);
   }
   function afterLoad(n, x, list, hold) {
-    const need = list.filter(needsPri).length;
+    // 불러오면 우선순위 창을 늘 띄움(kk-v39). 전에 정한 일은 골라 둔 채로, 안 정한 일은 위로
     renderBar();
-    if (need) setTimeout(() => openPri(n, x), 300);
-    else toast(md(prevDay(x)) + '까지 못 끝낸 일 ' + list.length + '건을 불러왔어요' + (hold ? ' · 보류 ' + hold + '건은 뺐어요' : ''), '우선순위', () => openPri(n, x), 7000);
+    setTimeout(() => openPri(n, x, hold), 300);
   }
 
   /* 쓰기 화면 위 안내 줄의 '지금 불러오기' (필기로 쓸 때 등) */
   function loadToday() {
     const n = A().ensureNote(), x = D.today();
-    if (!isRunning(n) || takenBy(x)) { renderBar(); return; }
+    if (!isRunning(n) || takenToday(x)) { renderBar(); return; }
     const el = $('body');
     const cur = el.value.replace(/\s+$/, '');
     const lines = cur.split('\n');
@@ -165,7 +214,7 @@ window.KK = window.KK || {};
 
   /* ---------- 우선순위 정하기 창 ---------- */
   let pri = null; // { n, x, rows: [{ it, pick, done }] }
-  function openPri(n, x) {
+  function openPri(n, x, hold) {
     n = n || A().curNote(); x = x || D.today();
     if (!n) return;
     const list = sortList(itemsOf(n, x).filter(i => !['done', 'cancel'].includes(i.status || 'todo')));
@@ -177,7 +226,8 @@ window.KK = window.KK || {};
     $('pHead').textContent = md(x) + ' 이어서 할 일 · 우선순위';
     $('pText').textContent = need
       ? '전날까지 못 끝낸 일 ' + list.length + '건 가운데 ' + need + '건은 우선순위가 아직 없어요. 높음·보통·낮음을 골라 주세요. 이미 끝낸 일은 \'끝냄\'을 누르세요.'
-      : '전날까지 못 끝낸 일 ' + list.length + '건이에요. 바꿀 것만 고르세요. 이미 끝낸 일은 \'끝냄\'을 누르세요.';
+      : '전날까지 못 끝낸 일 ' + list.length + '건이에요. 전에 정한 우선순위가 골라져 있어요. 바꿀 것만 고르세요. 이미 끝낸 일은 \'끝냄\'을 누르세요.';
+    if (hold) $('pText').textContent += ' 보류 ' + hold + '건은 뺐어요.';
     renderPri();
     if (!$('dlgPri').open) { $('dlgPri').showModal(); $('pHead').focus(); } // 첫 버튼이 눌린 것처럼 보이지 않게
   }
@@ -259,7 +309,7 @@ window.KK = window.KK || {};
     const n = A().curNote(), x = D.today();
     if (!isRunning(n) || n.dayBarOff === x) { el.hidden = true; return; }
     const close = h('button', { class: 'linkbtn', style: 'margin-left:0', 'aria-label': '안내 닫기', onclick: () => { n.dayBarOff = x; db.put(n); renderBar(); } }, '닫기');
-    const mineToday = n.dailyCarry && n.dailyCarry[x];
+    const mineToday = n.dailyCarry && n.dailyCarry[x] && loadedToday(n, x);
     if (mineToday) {
       const need = itemsOf(n, x).filter(needsPri).length;
       if (!need) { el.hidden = true; return; }
@@ -268,8 +318,9 @@ window.KK = window.KK || {};
         h('button', { class: 'linkbtn', onclick: () => openPri(n, x) }, '우선순위 정하기'), close);
       return;
     }
-    if (takenBy(x)) { el.hidden = true; return; }
-    const cnt = carryList(x).length;
+    if (takenToday(x)) { el.hidden = true; return; }
+    const stale = takenBy(x); // 다른 날 미리 불러온 것은 그 목록을 빼지 않고 다시 셈
+    const cnt = stale ? carryList(x).length + itemsOf(stale, x).filter(i => ['todo', 'doing'].includes(i.status || 'todo')).length : carryList(x).length;
     if (!cnt) { el.hidden = true; return; }
     el.hidden = false;
     el.append(h('span', null, md(prevDay(x)) + '까지 못 끝낸 일 ' + cnt + '건 · 노트에 오늘 날짜만 한 줄로 적으면(예: ' + md(x) + ') 불러와요'),

@@ -726,7 +726,7 @@ body[data-view="write"] .recpill{display:none}
     <div class="import-help">
       <div><b>긴 회의 녹음은 삼성 '음성 녹음' 앱을 추천해요.</b> 화면을 꺼도 계속 녹음되고, Galaxy AI 텍스트 변환으로 글로 바꿀 수 있어요.</div>
       <div>음성 녹음 앱에서 변환한 글(녹음 파일과 함께 또는 따로)을 <b>공유 → 끄적노트</b>로 보내면, 여기 녹음에 묶이고 <b>회의록이 자동으로 만들어져요</b>. 향후조치는 <b>업무 탭 할 일</b>로 들어가요.</div>
-      <div>변환 글 없이 <b>녹음 파일만</b> 오거나 끄적노트로 녹음하면, <b>이 기기 안에서 글로 바꿔</b> 회의록까지 만들어요(무료, 녹음 소리는 기기 밖으로 안 나감). 처음 한 번 음성 인식 모델을 받아요.</div>
+      <div id="recHelpStt">변환 글 없이 <b>녹음 파일만</b> 오거나 끄적노트로 녹음하면, <b>이 기기 안에서 글로 바꿔</b> 회의록까지 만들어요(무료, 녹음 소리는 기기 밖으로 안 나감). 처음 한 번 음성 인식 모델을 받아요.</div>
       <div>회의록은 녹음 카드의 <b>회의록 보기</b>에서 고쳐 쓰고 한글·Word·PDF로 받을 수 있어요.</div>
       <div>끄적노트 녹음은 <b>앱 안에 저장</b>돼서 다른 앱에는 보이지 않아요. 메일·카카오톡 등으로 보내려면 녹음 카드의 <b>보내기</b>를 누르세요. 여러 개는 <b>여러 개 골라 보내기</b>.</div>
     </div>
@@ -780,7 +780,7 @@ body[data-view="write"] .recpill{display:none}
         <span class="mmsg" id="mSrcMsg"></span>
       </div>
       <div id="mPick" hidden></div>
-      <p class="mtip">Claude는 녹음 소리를 직접 듣지 못해서, 녹음은 글로 바꾼 뒤 정리해요. 녹음 파일만 있으면 끄적노트가 <b>이 기기 안에서 글로 바꿔</b> 여기에 넣어요(설정 → 녹음 → 글). 삼성 '음성 녹음' 앱의 <b>텍스트 변환</b> 글을 <b>공유 → 끄적노트</b>로 보내도 여기에 자동으로 들어가요.</p>
+      <p class="mtip">Claude는 녹음 소리를 직접 듣지 못해서, 녹음은 글로 바꾼 뒤 정리해요. <span id="mTipStt">녹음 파일만 있으면 끄적노트가 <b>이 기기 안에서 글로 바꿔</b> 여기에 넣어요(설정 → 녹음 → 글). </span>삼성 '음성 녹음' 앱의 <b>텍스트 변환</b> 글을 <b>공유 → 끄적노트</b>로 보내도 여기에 자동으로 들어가요.</p>
     </section>
 
     <section class="mstep">
@@ -951,7 +951,7 @@ body[data-view="write"] .recpill{display:none}
   <form method="dialog" class="dlg" onsubmit="return false">
     <h2 id="rqHead">어떻게 녹음할까요?</h2>
     <div class="rqpick">
-      <button type="button" class="rqopt" id="rqWeb"><b>끄적노트로 녹음</b><span>바로 녹음 시작 · 파일은 끄적노트 녹음 탭에 저장<br>노트를 쓰거나 다른 탭을 봐도 계속 녹음 · 녹음 버튼이나 위쪽 ●를 누르면 끝남<br>탭 커버를 닫거나 화면이 꺼진 동안은 소리가 녹음되지 않음</span></button>
+      <button type="button" class="rqopt" id="rqWeb"><b>끄적노트로 녹음</b><span>바로 녹음 시작 · 파일은 끄적노트 녹음 탭에 저장<br>노트를 쓰거나 다른 탭을 봐도 계속 녹음 · 녹음 버튼이나 위쪽 ●를 누르면 끝남<br>탭 커버를 닫거나 화면이 꺼진 동안은 소리가 녹음되지 않음<br>글로 바뀌지 않음 · 회의록이 필요하면 음성 녹음 앱으로</span></button>
       <button type="button" class="rqopt" id="rqApp"><b>음성 녹음 앱으로 녹음</b><span>파일은 삼성 음성 녹음 앱에 저장 · 긴 회의, 텍스트 변환에 알맞음 · 탭 커버를 닫아도 계속 녹음<br>노트에 시작 표시 → 음성 녹음 앱이 열리면 빨간 버튼으로 녹음 → 끝나면 공유 → 끄적노트</span></button>
     </div>
     <details class="rqhelp" id="rqHelp">
@@ -1074,8 +1074,9 @@ body[data-view="write"] .recpill{display:none}
       <h3>회의록 · 업무</h3>
       <p>노트는 달마다 새로 시작해요. 달이 바뀌면 안 끝난 일을 새 달 노트로 넘기고, 지난달 업무를 Claude가 요약해 업무 탭에 보여 줘요.</p>
     </div>
-    <label class="chkrow" for="setAutoMin"><input type="checkbox" id="setAutoMin"> 녹취 글이 생기면(공유받거나 녹음을 글로 바꾸면) 회의록을 자동으로 만들기</label>
+    <label class="chkrow" for="setAutoMin"><input type="checkbox" id="setAutoMin"> <span id="autoMinTxt">녹취 글이 생기면(공유받거나 녹음을 글로 바꾸면) 회의록을 자동으로 만들기</span></label>
     <label class="chkrow" for="setMinTasks"><input type="checkbox" id="setMinTasks"> 회의록의 향후조치는 업무 할 일로, 결정사항은 중요 메모로 넣기</label>
+    <div id="sttSec" style="display:contents"><!-- 태블릿에서는 stt.js가 감춤(kk-v40) -->
     <div class="sep"></div>
     <div>
       <h3>녹음 → 글 (기기 안에서 바꾸기)</h3>
@@ -1089,6 +1090,7 @@ body[data-view="write"] .recpill{display:none}
       </select>
     </label>
     <div id="sttBox" style="display:grid;gap:8px"></div>
+    </div>
     <div class="sep"></div>
     <div>
       <h3>업무보드 연결</h3>

@@ -1,11 +1,12 @@
 /* 끄적노트 — 오프라인 캐시 + 공유받기. 앱 파일을 고치면 VERSION 숫자를 올리세요. */
-const VERSION = 'kk-v39';
+const VERSION = 'kk-v40';
 const SHELL = [
   './', 'index.html', 'store.js', 'ink.js', 'claude.js', 'ui.js', 'views.js', 'gcal.js', 'sync.js', 'work.js', 'board.js', 'app.js', 'daily.js', 'docs.js', 'edit.js', 'attach.js', 'ask.js', 'voice.js', 'hwpx-tpl.js', 'docgen.js', 'minutes.js', 'recshare.js', 'search.js', 'status.js', 'stt.js', 'stt-worker.js',
   'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png',
 ];
 const FONT_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
-const KEEP = [VERSION, 'kk-fonts', 'kk-share', 'kk-vendor'];
+// transformers-cache: 노트북이 받아 둔 음성 인식 모델(약 540MB). 앞서는 여기에 없어 새 버전마다 지워져 다시 받았음(kk-v40에서 찾음)
+const KEEP = [VERSION, 'kk-fonts', 'kk-share', 'kk-vendor', 'transformers-cache'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

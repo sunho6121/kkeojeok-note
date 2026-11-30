@@ -10,6 +10,7 @@
    - 끄적노트로 녹음해 저장하면 바로, 녹음 파일만 공유받으면 2분 기다렸다가(변환 글이 따라오면 그 글을 씀) 글로 바꾸고 회의록(minutes.auto)으로 넘김
    - 말이 쉬는 곳에서 15~28초 조각으로 나눠 차례로 바꾸고, 조각마다 이어 갈 곳을 저장 → 앱이 닫혀도 다음에 이어서
    - 노트북에 맡기기: sttSt='pc' → 맞추기로 녹음을 받은 노트북(안드로이드가 아닌 기기)이 바꿔 글을 돌려줌
+   - kk-v40부터 태블릿(안드로이드)에서는 이 기능을 뺌(아래 tabletOff). 노트북(PC)만 바꿈
    녹음 문서에 두는 상태(맞추기로 오감): sttSt 'wait' 차례 · 'run' 바꾸는 중 · 'pc' 노트북 차례 · 'done' · 'err' · 'stop' 멈춤 · 'skip' 다른 글이 먼저 옴
    sttBy 맡은 기기, sttAfter 이때부터, textSrc 'stt' = 이 기능으로 만든 녹취 글
    실패하면 sttErr에 까닭 전체, sttGpu에 이 기기 GPU 정보 → 카드의 실패 표시를 누르면 보임(kk-v35, 터치 화면은 title이 안 보임) */
@@ -42,6 +43,50 @@
   const syncOn = () => !!(KK.sync && KK.sync.cfg && KK.sync.cfg.on && KK.sync.cfg.files);
   const hasText = r => !!(r && (r.text || '').trim());
   const fail = (code, msg) => Object.assign(new Error(msg || code), { code });
+
+  /* kk-v40: 태블릿(안드로이드)에서는 글로 바꾸기를 뺌. 태블릿 GPU가 버티지 못해 끝까지 안 됨(kk-v35~v38) → 노트북(PC)만.
+     KK.stt를 만들지 않음 → 녹음 카드 버튼·표시, 자동 시작, 설정 칸이 모두 빠짐. 이 기기가 맡았던 상태·이어 갈 곳·받아 둔 모델은 지움 */
+  if (!isPC()) { tabletOff(); return; }
+  function tabletOff() {
+    const hide = id => { const el = $(id); if (el) el.style.display = 'none'; };
+    hide('sttSec'); hide('mTipStt');
+    const t = $('recHelpStt');
+    if (t) t.textContent = '태블릿에서는 녹음을 글로 바꾸지 않아요. 끄적노트로 녹음했거나 녹음 파일만 받으면 녹음 탭에 보관만 돼요. 회의록이 필요하면 음성 녹음 앱에서 텍스트 변환한 글을 보내 주세요.';
+    const am = $('autoMinTxt');
+    if (am) am.textContent = '녹취 글을 공유받으면 회의록을 자동으로 만들기';
+    (A() && A().ready ? A().ready : Promise.resolve()).catch(() => {}).then(() => setTimeout(tabletClean, 4000));
+  }
+  async function tabletClean() {
+    let model = false;
+    try {
+      if (!db.usingFallback) {
+        for (const r of await db.all()) {
+          if (r.kind !== 'rec' || !['wait', 'run', 'err', 'stop'].includes(r.sttSt) || (r.sttBy && r.sttBy !== dev)) continue; // 노트북 차례('pc')·다른 기기 것은 그대로
+          ['sttSt', 'sttBy', 'sttAfter', 'sttAt', 'sttQuiet', 'sttErr', 'sttGpu', 'sttErrAt'].forEach(k => { delete r[k]; });
+          await db.putRaw(r); // 맞추기로 노트북에도 '다른 기기에서 바꾸는 중'·'실패' 표시가 남지 않게
+        }
+      }
+    } catch (e) { /* 무시 */ }
+    try {
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i);
+        if (k && (k.startsWith('kk-stt-ck-') || k === 'kk-stt-ok' || k === 'kk-stt-dec')) localStorage.removeItem(k);
+      }
+    } catch (e) { /* 무시 */ }
+    try {
+      if (self.caches) {
+        if (await caches.has('transformers-cache')) {
+          const c = await caches.open('transformers-cache');
+          model = (await c.keys()).some(q => q.url.includes('/whisper-'));
+          await caches.delete('transformers-cache'); // 음성 인식 모델(약 775MB)
+        }
+        await caches.delete('kk-vendor'); // 변환 엔진(transformers.js·onnxruntime)
+      }
+    } catch (e) { /* 무시 */ }
+    if (V()) V().refresh();
+    // 새 버전 알림(3초 뒤 9초)과 겹치지 않게
+    if (model) setTimeout(() => toast('태블릿에서는 녹음을 글로 바꾸지 않아요 · 받아 둔 음성 인식 모델을 지워 자리를 비웠어요', null, null, 9000), 9000);
+  }
 
   /* ---------- GPU·모델 ---------- */
   let gpuP = null;

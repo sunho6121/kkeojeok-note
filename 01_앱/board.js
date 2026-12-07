@@ -2,6 +2,8 @@
 /* 끄적노트 — 공공보건의료사업팀 업무보드 연결
    끄적노트의 할 일 → 보드 '업무 목록' (내가 골라서 올림). 올린 업무는 끄적노트에서 상태·기한이 바뀌면 보드에도 맞춘다.
    kk-v29: 같은 업무·비슷한 일은 보드 한 줄로 합쳐 올리고, 보드에 이미 있는 같은 업무에는 더한다. 겹쳐 올라간 줄은 골라서 하나로.
+   kk-v41: 보드가 기준값. 앱을 열 때는 보드 값을 먼저 받고, 보낼 때는 끄적노트에서 바뀐 칸만 보낸다(예전 기한·이름으로 되돌리지 않게).
+     보드에서 만든 줄은 기한이 지났다고 '지연'을 보내지 않는다(상태는 보드가 정함). 끄적노트에서 올린 줄은 그대로 '지연'을 보낸다.
    보드 쪽 /api/ext/* (Bearer 연결 키, CORS) 가 필요하다 — 요청서: 업무보드 끄적노트 연결 요청 */
 window.KK = window.KK || {};
 
@@ -77,7 +79,6 @@ window.KK = window.KK || {};
      it.board.title = 여럿을 묶었거나 이름이 다른 보드 업무에 더했을 때의 보드 업무 이름
      it.board.fp  = 마지막으로 맞췄을 때의 끄적노트 쪽 지문(보드 말로 바꾼 값)
      it.board.bfp = 마지막으로 맞췄을 때의 보드 쪽 지문 */
-  const fp = it => [statusOf(it), it.date || '', it.title].join('|');
   const bfp = t => [t.status || '', t.due || '', t.task || ''].join('|');
   const keyOf = it => it.board.ext || String(it.board.id || '');
   const OPEN3 = ['todo', 'doing', 'hold'];
@@ -135,11 +136,32 @@ window.KK = window.KK || {};
     if (open.every(i => i.status === 'hold')) return '대기';
     return '예정';
   }
+  // 보드에서 만든 줄(보드 id로 맞추는 줄)은 기한이 지났다고 '지연'을 보내지 않음 — 상태는 보드가 정함(kk-v41)
+  const boardLine = b => !!b.key && !String(b.key).startsWith('kk-');
   function valsOf(b) {
     const due = bundleDue(b.items);
-    return { status: bundleStatus(b.items), due, due_label: dueLabel(due), task: String(b.title || '').slice(0, 120) };
+    let status = bundleStatus(b.items);
+    if (status === '지연' && boardLine(b)) status = b.items.some(i => i.status === 'doing') ? '진행 중' : '예정';
+    return { status, due, due_label: dueLabel(due), task: String(b.title || '').slice(0, 120) };
   }
   const fpv = v => [v.status, v.due, v.task].join('|');
+  // 마지막으로 맞춘 끄적노트 값과 같은가. 보드에서 만든 줄은 예전에 저장한 '지연'을 예정·진행 중과 같게 봄(kk-v40까지는 기한이 지나면 '지연'으로 셌음)
+  const sameSt = (a, b, bl) => a === b || (bl && a === '지연' && ['예정', '진행 중'].includes(b));
+  function sameFp(a, f, bl) {
+    if (a === f) return true;
+    const x = String(a || '').split('|'), y = f.split('|');
+    return x.length >= 3 && sameSt(x[0], y[0], bl) && x.slice(1).join('|') === y.slice(1).join('|');
+  }
+  // 보낼 칸: 끄적노트에서 지난번 맞춘 뒤 바뀐 칸만(kk-v41). 바뀌지 않은 기한·이름을 보내 보드에서 바꾼 값을 되돌리지 않게
+  function diffOf(v, prev, bl) {
+    const x = String(prev || '').split('|');
+    if (!prev || x.length < 3) return Object.assign({}, v); // 처음 맞춤(더하기·겹침 합치기): 모두
+    const body = {};
+    if (!sameSt(x[0], v.status, bl)) body.status = v.status;
+    if (x[1] !== v.due) { body.due = v.due; body.due_label = v.due_label; }
+    if (x.slice(2).join('|') !== v.task) body.task = v.task;
+    return body;
+  }
 
   /* ---------- 끄적노트 → 보드: 상태·기한·이름이 바뀌면 보드에도 (설정에서 끌 수 있음) ---------- */
   async function sync(items) {
@@ -150,11 +172,12 @@ window.KK = window.KK || {};
     for (const k of keys) {
       const b = B.get(k);
       if (!b || !b.items.length || b.items.some(i => i.board.gone)) continue;
-      const v = valsOf(b), f = fpv(v);
-      if (b.items.every(i => i.board.fp === f && !i.board.dirty)) continue;
+      const v = valsOf(b), f = fpv(v), bl = boardLine(b);
+      if (b.items.every(i => sameFp(i.board.fp, f, bl) && !i.board.dirty)) continue;
+      const body = diffOf(v, b.items.some(i => !i.board.fp) ? '' : b.lead.board.fp, bl);
       try {
-        await call('PATCH', '/api/ext/tasks/' + encodeURIComponent(k), v);
-        b.items.forEach(i => { i.board.fp = f; i.board.bfp = f; i.board.label = v.status; i.board.dirty = false; });
+        if (Object.keys(body).length) await call('PATCH', '/api/ext/tasks/' + encodeURIComponent(k), body);
+        b.items.forEach(i => { i.board.fp = f; i.board.bfp = f; if (body.status) i.board.label = body.status; i.board.dirty = false; });
       } catch (e) {
         if (e.code === 'not_found') b.items.forEach(i => { i.board.gone = true; i.board.fp = f; }); // 보드에서 지운 업무
         else b.items.forEach(i => { i.board.dirty = true; });
@@ -162,17 +185,19 @@ window.KK = window.KK || {};
       await db.putMany(b.items);
     }
   }
-  function flush() {
+  // 앱을 열 때 등: 보드 값을 먼저 받아 맞춘 뒤, 끄적노트에서 바뀐 것만 보냄(kk-v41). 앞서는 보내기가 먼저라 끄적노트의 예전 값이 보드로 갈 수 있었음
+  async function flush() {
     if (!ready() || !navigator.onLine) return;
-    sync([...A().S.items.values()].filter(i => i.board));
-    pull();
+    await pull();
+    if (pullState !== 'ok') return; // 보드 목록을 못 읽었으면 보내지 않음(다음에 다시)
+    await sync([...A().S.items.values()].filter(i => i.board));
   }
 
   /* ---------- 보드 → 끄적노트: 보드에서 바뀐 상태·기한을 받고, 내 담당 업무를 가져온다 ---------- */
   const BACK = { '예정': 'todo', '진행 중': 'doing', '대기': 'hold', '확인 필요': 'todo', '지연': 'todo', '완료': 'done', '취소': 'cancel' };
   const norm = s => String(s || '').replace(/\s+/g, '');
   const mine = (owner, me) => !!me && norm(owner).includes(norm(me));
-  let pulling = false, lastPull = 0, pullState = '', lastList = null;
+  let pullP = null, lastPull = 0, pullState = '', lastList = null;
   function curNoteId() {
     const S = A().S, cm = KK.work ? KK.work.curYM() : '';
     const n = S.cur && S.notes.get(S.cur);
@@ -197,18 +222,22 @@ window.KK = window.KK || {};
       b.items.forEach(i => { if (OPEN3.includes(i.status || 'todo')) { i.status = st; i.statusAt = now; i.doneAt = st === 'done' ? now : 0; i.updatedAt = now; } });
     }
   }
-  async function pull(force) {
-    if (!ready() || pulling || !navigator.onLine) return;
-    if (!force && Date.now() - lastPull < 60e3) return;
-    pulling = true;
-    try {
-      const r = await call('GET', '/api/ext/tasks');
-      lastPull = Date.now(); pullState = 'ok';
-      lastList = Array.isArray(r.tasks) ? r.tasks : [];
-      reconcile(lastList);
-    } catch (e) {
-      pullState = (e.code === 'not_ready' || e.code === 'not_found' || e.code === 'server') ? 'old' : 'err'; // old: 보드에 목록 읽기가 아직 없음
-    } finally { pulling = false; if (KK.work) KK.work.render(); }
+  // 받는 중이면 그 받기가 끝날 때까지 기다리게 같은 약속을 돌려줌(flush가 받은 뒤 보내도록, kk-v41)
+  function pull(force) {
+    if (!ready() || !navigator.onLine) return Promise.resolve();
+    if (pullP) return pullP;
+    if (!force && Date.now() - lastPull < 60e3) return Promise.resolve();
+    pullP = (async () => {
+      try {
+        const r = await call('GET', '/api/ext/tasks');
+        lastPull = Date.now(); pullState = 'ok';
+        lastList = Array.isArray(r.tasks) ? r.tasks : [];
+        reconcile(lastList);
+      } catch (e) {
+        pullState = (e.code === 'not_ready' || e.code === 'not_found' || e.code === 'server') ? 'old' : 'err'; // old: 보드에 목록 읽기가 아직 없음
+      } finally { pullP = null; if (KK.work) KK.work.render(); }
+    })();
+    return pullP;
   }
   function reconcile(list) {
     const S = A().S, now = Date.now(), changed = [], me = (cfg().owner || '').trim();
@@ -253,7 +282,7 @@ window.KK = window.KK || {};
           createdAt: now, updatedAt: now, doneAt: 0, source: 'board', board: { id: t.id, ext: '', src: 'board', label: t.status, at: now },
         };
         applyBoard(it, t, now);
-        it.board.bfp = bfp(t); it.board.fp = fp(it);
+        it.board.bfp = bfp(t); it.board.fp = fpv(valsOf({ key: String(t.id), items: [it], title: it.title }));
         if (!it.title) return;
         S.items.set(it.id, it); changed.push(it); added++;
       });

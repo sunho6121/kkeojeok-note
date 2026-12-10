@@ -314,7 +314,7 @@ dialog::backdrop{background:rgba(10,14,20,.45)}
 .recpill .recdot{display:inline-block}
 body[data-view="write"] .recpill{display:none}
 #dlgPri{width:min(680px,calc(100vw - 24px))}
-#dlgEdit,#dlgNote,#dlgGroup,#dlgStatus,#dlgWho{width:min(560px,calc(100vw - 24px))}
+#dlgEdit,#dlgNote,#dlgGroup,#dlgStatus{width:min(560px,calc(100vw - 24px))}
 .acnt:not(:empty){font-family:var(--f-mono);font-size:12px;min-width:20px;padding:0 6px;border-radius:999px;background:var(--accent-soft);color:var(--accent)}
 #dlgAtt{width:min(680px,calc(100vw - 24px))}
 .alist{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:12px;background:var(--sheet)}
@@ -399,6 +399,10 @@ body[data-view="write"] .recpill{display:none}
 .pseg button:disabled{opacity:.4;cursor:default}
 .pdone{min-height:40px;padding:0 12px;border:1px solid var(--line);border-radius:10px;font-size:14px;color:var(--muted);background:var(--sheet)}
 .pdone[aria-pressed="true"]{background:var(--ok-soft);color:var(--ok);border-color:var(--ok);font-weight:600}
+.pother{min-height:40px;padding:0 12px;border:1px solid var(--line);border-radius:10px;font-size:14px;color:var(--muted);background:var(--sheet)}
+.pother[aria-pressed="true"]{background:var(--paper);color:var(--ink);border-color:var(--ink);font-weight:600}
+.prow.other .pt{text-decoration:line-through;color:var(--muted)}
+.pm .pwho{color:var(--ink);font-weight:600}
 .wtag em.hi{color:var(--danger);border-color:var(--danger)}
 @media (max-width:980px){.edbar .lbl{display:none}}
 .reclist{list-style:none;margin:0;padding:0;display:grid;gap:10px}
@@ -892,20 +896,6 @@ body[data-view="write"] .recpill{display:none}
   </form>
 </dialog>
 
-<dialog id="dlgWho" aria-labelledby="whoHead">
-  <form method="dialog" class="dlg" onsubmit="return false">
-    <h2 id="whoHead" tabindex="-1" style="outline:none">다른 사람 일</h2>
-    <p id="whoInfo"></p>
-    <ul class="blist" id="whoList"></ul>
-    <p>지운 일은 업무 탭·일정·구글 캘린더에서 빠지고, 다시 정리해도 할 일로 만들지 않아요. 노트·회의록 글은 그대로예요. 내 일이면 체크를 풀어 주세요.</p>
-    <p class="errmsg" id="whoMsg" role="alert"></p>
-    <div class="row" style="justify-content:flex-end">
-      <button type="button" class="btn ghost" id="whoKeep" style="margin-right:auto">모두 내 일로 두기</button>
-      <button type="button" class="btn ghost" id="whoCancel">닫기</button>
-      <button type="button" class="btn primary" id="whoGo">고른 일 지우기</button>
-    </div>
-  </form>
-</dialog>
 <dialog id="dlgGroup" aria-labelledby="gHead">
   <form method="dialog" class="dlg" onsubmit="return false">
     <h2 id="gHead" tabindex="-1" style="outline:none">업무 바꾸기</h2>

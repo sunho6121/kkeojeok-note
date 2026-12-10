@@ -4,7 +4,9 @@
    - 불러온 일 가운데 우선순위를 아직 안 정한 것이 있으면 '우선순위 정하기' 창을 띄워 높음·보통·낮음을 고르게 한다.
    - 불러온 줄은 기존 항목이라 Claude가 정리할 때 새 항목으로 만들지 않는다(app.js existingFor · claude.js 규칙).
    - 같은 날짜는 하루 한 번(노트가 둘이어도). 다른 날 미리 적어 불러온 날짜(예: 금요일에 월요일 날짜)를 그날 다시 적으면 그날 기준으로 다시 불러온다.
-     오늘 이미 불러온 날짜를 또 적으면 조용히 넘어가지 않고 알림(우선순위 · 여기에 다시 불러오기). 지난 달·가져온 노트도 알림(kk-v39) */
+     오늘 이미 불러온 날짜를 또 적으면 조용히 넘어가지 않고 알림(우선순위 · 여기에 다시 불러오기). 지난 달·가져온 노트도 알림(kk-v39)
+   - 우선순위 창에서 '내 일 아님'(kk-v43): 다른 사람·부서가 맡은 일은 할 일에서 지우고 노트 목록에서도 뺀다(되돌리기).
+     다른 사람 일로 보이는 것(정리 때 Claude가 담당을 적은 일, 회의록에서 온 일의 담당)은 골라 둔 채로 보여 줌 */
 window.KK = window.KK || {};
 
 (function () {
@@ -67,6 +69,15 @@ window.KK = window.KK || {};
     (a.date || '9999').localeCompare(b.date || '9999') || (a.createdAt || 0) - (b.createdAt || 0));
   // 우선순위를 정해야 하는 일: 아직 사람이 안 정했고, 노트에 '급함·중요'로 적힌 것도 아님
   const needsPri = it => !it.priSet && (it.priority || 'normal') === 'normal' && !['done', 'cancel'].includes(it.status);
+  // '내 일 아님'을 고를 수 있는 일(업무보드와 이어진 일은 보드가 담당을 정하므로 뺌)
+  const canOther = it => it.type === 'task' && it.source !== 'board' && !(it.board && !it.board.gone);
+  // 다른 사람 일로 보이면 그 담당 이름(정리 때 Claude가 적은 담당, 회의록에서 온 일은 제목 끝 괄호의 담당)
+  function otherOf(it) {
+    if (!canOther(it) || it.who === 'me') return '';
+    if (it.who) return it.who;
+    const m = it.source === 'minutes' && String(it.title).match(/\(([^()]{1,30})\)\s*$/);
+    return m && KK.work && !KK.work.mineOwner(m[1]) ? m[1].trim() : '';
+  }
 
   /* ---------- 노트에 넣는 글 ---------- */
   function lineOf(it, x) {
@@ -221,13 +232,15 @@ window.KK = window.KK || {};
     if (!list.length) { toast('우선순위를 정할 일이 없어요'); return; }
     // 정해야 하는 일을 위로
     list.sort((a, b) => needsPri(b) - needsPri(a));
-    pri = { n, x, rows: list.map(it => { const p = it.priority || 'normal'; return { it, pick: it.priSet || p !== 'normal' ? p : '', done: false }; }) };
-    const need = list.filter(needsPri).length;
+    pri = { n, x, rows: list.map(it => { const p = it.priority || 'normal', o = otherOf(it); return { it, pick: it.priSet || p !== 'normal' ? p : '', done: false, other: !!o, owner: o, guess: !!o }; }) };
+    const need = pri.rows.filter(r => needsPri(r.it) && !r.other).length, guess = pri.rows.filter(r => r.guess).length;
     $('pHead').textContent = md(x) + ' 이어서 할 일 · 우선순위';
     $('pText').textContent = need
       ? '전날까지 못 끝낸 일 ' + list.length + '건 가운데 ' + need + '건은 우선순위가 아직 없어요. 높음·보통·낮음을 골라 주세요. 이미 끝낸 일은 \'끝냄\'을 누르세요.'
       : '전날까지 못 끝낸 일 ' + list.length + '건이에요. 전에 정한 우선순위가 골라져 있어요. 바꿀 것만 고르세요. 이미 끝낸 일은 \'끝냄\'을 누르세요.';
     if (hold) $('pText').textContent += ' 보류 ' + hold + '건은 뺐어요.';
+    $('pText').textContent += guess ? ' 다른 사람이 맡은 일로 보이는 ' + guess + '건은 \'내 일 아님\'으로 골라 두었어요(저장하면 할 일에서 빠짐). 내 일이면 다시 누르세요.'
+      : ' 내 업무가 아닌 일은 \'내 일 아님\'을 누르면 할 일에서 빠져요.';
     renderPri();
     if (!$('dlgPri').open) { $('dlgPri').showModal(); $('pHead').focus(); } // 첫 버튼이 눌린 것처럼 보이지 않게
   }
@@ -241,18 +254,20 @@ window.KK = window.KK || {};
       const times = (it.carryDays || []).length;
       if (times >= 2) meta.push(times + '번째 넘어옴');
       if (it.type === 'notice') meta.push('전달' + (it.to ? ' → ' + it.to : ''));
-      box.append(h('li', { class: 'prow' + (r.done ? ' done' : '') + (!r.pick && !r.done ? ' need' : '') },
+      const off = r.done || r.other;
+      box.append(h('li', { class: 'prow' + (r.done ? ' done' : '') + (r.other ? ' other' : '') + (!r.pick && !off ? ' need' : '') },
         h('div', { class: 'pmain' },
           h('span', { class: 'pt' }, it.title),
-          h('span', { class: 'pm' }, meta.join(' · '), !r.pick && !r.done ? h('b', null, ' · 정해 주세요') : null)),
+          h('span', { class: 'pm' }, meta.join(' · '), r.owner ? h('span', { class: 'pwho' }, ' · 담당 ' + r.owner) : null, !r.pick && !off ? h('b', null, ' · 정해 주세요') : null)),
         h('div', { class: 'pctl' },
           h('div', { class: 'seg pseg', role: 'group', 'aria-label': it.title + ' 우선순위' }, PRI.map(([k, label]) => h('button', {
-            type: 'button', class: 'p-' + k, 'aria-pressed': String(r.pick === k), disabled: r.done,
+            type: 'button', class: 'p-' + k, 'aria-pressed': String(r.pick === k), disabled: off,
             onclick: () => { r.pick = k; renderPri(); },
           }, label))),
-          h('button', { type: 'button', class: 'pdone', 'aria-pressed': String(r.done), onclick: () => { r.done = !r.done; renderPri(); } }, '끝냄'))));
+          h('button', { type: 'button', class: 'pdone', 'aria-pressed': String(r.done), disabled: r.other, onclick: () => { r.done = !r.done; renderPri(); } }, '끝냄'),
+          canOther(it) ? h('button', { type: 'button', class: 'pother', 'aria-pressed': String(r.other), disabled: r.done, title: '다른 사람·부서가 맡은 일이면 할 일에서 빼요', onclick: () => { r.other = !r.other; renderPri(); } }, '내 일 아님') : null)));
     });
-    const left = pri.rows.filter(r => !r.pick && !r.done).length;
+    const left = pri.rows.filter(r => !r.pick && !r.done && !r.other).length;
     $('pSave').textContent = left ? '저장 (' + left + '건은 보통으로)' : '저장';
   }
   function savePri() {
@@ -261,6 +276,11 @@ window.KK = window.KK || {};
     pri.rows.forEach(r => {
       const it = r.it;
       let ch = false;
+      if (r.other) { // 내 일 아님 → 할 일에서 지움(다시 정리해도 안 생김)
+        it.deleted = true; it.deletedAt = now; it.who = r.owner || '다른 사람';
+        changed.push(it); return;
+      }
+      if (r.guess && it.who !== 'me') { it.who = 'me'; ch = true; } // 다른 사람 일로 보였지만 내 일 → 다시 묻지 않음
       const p = r.pick || 'normal';
       if (!r.done && (p !== (it.priority || 'normal') || !it.priSet)) { it.priority = p; it.priSet = true; ch = true; }
       if (r.done && it.status !== 'done') { it.status = 'done'; it.locked = true; it.statusAt = now; it.doneAt = now; ch = true; }
@@ -268,15 +288,21 @@ window.KK = window.KK || {};
     });
     if (changed.length) {
       db.putMany(changed);
-      if (KK.board) KK.board.sync(changed);
+      if (KK.board) KK.board.sync(changed.filter(i => !i.deleted));
       if (KK.gcal) KK.gcal.syncSoon();
     }
-    const done = pri.rows.filter(r => r.done).length;
+    const done = pri.rows.filter(r => r.done).length, gone = pri.rows.filter(r => r.other).map(r => r.it);
     pri = null;
     $('dlgPri').close();
     const same = rewrite(n, x);
     A().renderAll(); renderBar();
-    toast('우선순위를 정했어요' + (done ? ' · 끝낸 일 ' + done + '건' : '') + (same ? '' : ' · 노트의 목록은 이미 고쳐 써서 그대로 두었어요'));
+    // 내 일 아님으로 뺀 일 되돌리기: 다시 할 일로, 노트 목록에도 다시
+    const back = () => {
+      gone.forEach(i => { i.deleted = false; i.deletedAt = 0; i.who = 'me'; });
+      db.putMany(gone); rewrite(n, x); A().renderAll(); renderBar(); if (KK.gcal) KK.gcal.syncSoon();
+    };
+    toast('우선순위를 정했어요' + (done ? ' · 끝낸 일 ' + done + '건' : '') + (gone.length ? ' · 내 일 아닌 일 ' + gone.length + '건 뺌' : '') + (same ? '' : ' · 노트의 목록은 이미 고쳐 써서 그대로 두었어요'),
+      gone.length ? '되돌리기' : null, gone.length ? back : null, gone.length ? 9000 : undefined);
   }
   // 노트에 넣은 목록을 고치지 않았으면 새 우선순위 순서로 다시 적는다
   function rewrite(n, x) {

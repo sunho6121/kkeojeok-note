@@ -485,29 +485,6 @@ window.KK = window.KK || {};
       const r = parseJSON(out.text);
       return (Array.isArray(r.groups) ? r.groups : []).map(g => ({ ref: String(g && g.ref || '').trim(), group: String(g && g.group || '').trim().slice(0, 30) })).filter(g => g.ref);
     },
-    /* 이미 있는 할 일 중 다른 사람이 맡은 일 가리기(업무 탭 '다른 사람 일 골라내기', kk-v42). 제목·내용·원문 구절만 보냄 */
-    async whoItems({ apiKey, model, items, me, signal }) {
-      const text = [
-        '아래는 사용자의 할 일 목록이야. 각 항목을 누가 해야 하는 일인지 가려 줘.',
-        '사용자 이름: ' + (me || '(모름)'),
-        '',
-        '규칙',
-        '- owner: 사용자가 할 일이면 "", 다른 사람·부서·기관만 맡은 일이면 그 이름(예: "김주임", "기획팀", "울산시").',
-        '- 담당이 적혀 있지 않거나 "나·내가", 사용자 이름, 우리 팀·팀 전체가 할 일은 사용자 일("").',
-        '- 다른 사람에게 요청·지시·전달하거나, 다른 사람 일의 결과를 받거나 확인·챙기는 일(예: "김주임에게 명단 받기", "기획팀 회신 확인")은 사용자 일("").',
-        '- 제목 끝 괄호 안의 이름(예: "자료 정리 (기획팀)")은 회의에서 정한 담당이야.',
-        '- 확실하지 않으면 사용자 일("")로 둬. 목록에 없는 내용은 지어내지 마. 모든 ref를 한 번씩 돌려줘.',
-        '',
-        '항목 (번호 | 제목 | 기한 | 업무 | 내용 | 노트 원문):',
-        items.map(i => [i.ref, i.title, i.date || '-', i.group || '-', i.detail || '-', i.src || '-'].join(' | ')).join('\n'),
-      ].join('\n');
-      const schema = { type: 'object', additionalProperties: false, required: ['who'], properties: { who: { type: 'array', items: {
-        type: 'object', additionalProperties: false, required: ['ref', 'owner'], properties: { ref: { type: 'string' }, owner: { type: 'string' } } } } } };
-      const out = await call({ apiKey, model, effort: 'medium', signal, schema, maxTokens: 8000, content: [{ type: 'text', text }], useFallback: FALLBACK_MODELS.includes(model) });
-      if (out.stop === 'max_tokens') throw fail('bad_output', '결과가 잘렸어요');
-      const r = parseJSON(out.text);
-      return (Array.isArray(r.who) ? r.who : []).map(g => ({ ref: String(g && g.ref || '').trim(), owner: String(g && g.owner || '').trim().slice(0, 40) })).filter(g => g.ref);
-    },
     async test({ apiKey, model }) {
       const out = await call({ apiKey, model, effort: 'low', content: [{ type: 'text', text: '연결 확인이야. "확인"이라고만 답해.' }], maxTokens: 2000 });
       return out.text;

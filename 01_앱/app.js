@@ -322,7 +322,7 @@
       const t = r.ref ? refMap[r.ref] : null;
       if (t) {
         if (t.deleted) return;
-        // 전에 만든 할 일이 다른 사람 일로 보이면 표시만(업무 탭 '다른 사람 일 골라내기'에서 확인 뒤 지움)
+        // 전에 만든 할 일이 다른 사람 일로 보이면 표시만(날짜를 적어 불러올 때 우선순위 창에서 '내 일 아님'으로 골라 둠)
         if (otherOwner(r) && t.type === 'task' && t.who === undefined && !t.board) { t.who = r.owner; srcOnly.push(t); }
         const before = JSON.stringify([FIELDS.map(f => t[f]), t.status]), gBefore = t.group;
         // 사람이 정한 우선순위·앱에서 직접 고친 칸은 그대로

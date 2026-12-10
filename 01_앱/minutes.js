@@ -195,7 +195,7 @@
     try {
       const out = await KK.claude.minutes({
         apiKey: s.apiKey, model: s.model, effort: s.effort, text, signal: ctrl.signal,
-        meta: Object.assign({ date: D.ymd(new Date(startOf(r))) }, meta),
+        meta: Object.assign({ date: D.ymd(new Date(startOf(r))), me: KK.work ? KK.work.myName() : '' }, meta),
       });
       const m = fromClaude(out, meta);
       r.minutes = m; r.minutesAt = Date.now(); r.minutesModel = s.model; r.text = text;
@@ -212,7 +212,8 @@
     }
   }
 
-  /* 회의록의 향후조치 → 업무(할 일). 다시 만들면 손대지 않은 이전 항목은 바꿔 넣는다 */
+  /* 회의록의 향후조치 → 업무(할 일). 다시 만들면 손대지 않은 이전 항목은 바꿔 넣는다
+     kk-v42: 내가(우리 팀이) 맡은 일만 할 일로. 다른 사람·부서·기관만 맡은 일(mine false)은 회의록에만 남김 */
   function syncTasks(r, m, actions) {
     const S = A().S, now = Date.now();
     const norm = t => String(t || '').replace(/\s+/g, '').toLowerCase();
@@ -225,13 +226,14 @@
     const noteId = n && !n.closed ? n.id : (S.cur || (n ? n.id : ''));
     const docs = [];
     (actions || []).forEach(a => {
+      if (a.mine === false || (a.mine === undefined && KK.work && !KK.work.mineOwner(a.owner))) return; // 다른 사람 일
       const title = a.task + (a.owner ? ' (' + a.owner + ')' : '');
       if (have.has(norm(title)) || have.has(norm(a.task))) return;
       have.add(norm(title));
       docs.push({
         id: 't-' + KK.uid(), kind: 'item', noteId, type: 'task', title: title.slice(0, 80), date: a.dueDate || '', time: '', endTime: '', place: '', to: '',
         priority: 'normal', detail: '회의: ' + (m.title || r.name || ''), status: 'todo', locked: false, deleted: false,
-        createdAt: now, updatedAt: now, doneAt: 0, source: 'minutes', recId: r.id,
+        createdAt: now, updatedAt: now, doneAt: 0, source: 'minutes', recId: r.id, who: 'me',
       });
     });
     // 결정사항 → 중요 메모 (회의에서 정해진 것)

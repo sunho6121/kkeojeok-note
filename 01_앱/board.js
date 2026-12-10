@@ -279,7 +279,7 @@ window.KK = window.KK || {};
         const it = {
           id: 't-' + KK.uid(), kind: 'item', noteId, type: 'task', title: String(t.task || '').slice(0, 120), date: '', time: '', endTime: '', place: '', to: '',
           priority: 'normal', detail: [t.area, t.category].filter(Boolean).join(' · '), status: 'todo', locked: false, deleted: false,
-          createdAt: now, updatedAt: now, doneAt: 0, source: 'board', board: { id: t.id, ext: '', src: 'board', label: t.status, at: now },
+          createdAt: now, updatedAt: now, doneAt: 0, source: 'board', who: 'me', board: { id: t.id, ext: '', src: 'board', label: t.status, at: now },
         };
         applyBoard(it, t, now);
         it.board.bfp = bfp(t); it.board.fp = fpv(valsOf({ key: String(t.id), items: [it], title: it.title }));

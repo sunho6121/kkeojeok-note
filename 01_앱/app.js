@@ -251,13 +251,14 @@
       const out = await KK.claude.organize({
         apiKey: settings.apiKey, model: settings.model, effort: settings.effort,
         text: n.importMarker ? text.replace(n.importMarker, '').trim() : text,
-        imageB64, file, existing: list, groups: KK.work ? KK.work.groupNames().slice(0, 40) : [], signal: ctl.signal,
+        imageB64, file, existing: list, groups: KK.work ? KK.work.groupNames().slice(0, 40) : [], me: KK.work ? KK.work.myName() : '', signal: ctl.signal,
       });
       const c = applyResult(n, out, hadInk, refMap, !!file);
       if (KK.gcal) KK.gcal.syncSoon();
       const parts = [];
       if (c.added) parts.push('새 일정 ' + c.added + '개');
       if (c.updated) parts.push('바뀐 일정 ' + c.updated + '개');
+      if (c.others) parts.push('다른 사람 일 ' + c.others + '개는 할 일로 안 만듦');
       const msg = parts.length ? '정리 완료 · ' + parts.join(', ') : '정리 완료 · 바뀐 일정은 없어요';
       if (interactive || n.id === S.cur) toast(msg, parts.length ? '일정 보기' : null, () => setView('sched'));
     } catch (e) {
@@ -315,11 +316,14 @@
     const tomb = new Set(mine.filter(i => i.deleted).map(key));
     const live = new Set(mine.filter(i => !i.deleted).map(key));
     const changed = [], srcOnly = [];
-    let added = 0, updated = 0;
+    let added = 0, updated = 0, others = 0;
+    const otherOwner = r => r.type === 'task' && r.owner && KK.work && !KK.work.mineOwner(r.owner); // 다른 사람만 맡은 일(kk-v42)
     out.items.forEach(r => {
       const t = r.ref ? refMap[r.ref] : null;
       if (t) {
         if (t.deleted) return;
+        // 전에 만든 할 일이 다른 사람 일로 보이면 표시만(업무 탭 '다른 사람 일 골라내기'에서 확인 뒤 지움)
+        if (otherOwner(r) && t.type === 'task' && t.who === undefined && !t.board) { t.who = r.owner; srcOnly.push(t); }
         const before = JSON.stringify([FIELDS.map(f => t[f]), t.status]), gBefore = t.group;
         // 사람이 정한 우선순위·앱에서 직접 고친 칸은 그대로
         FIELDS.forEach(f => { if (f === 'priority' && t.priSet) return; if (t.userFields && t.userFields[f]) return; if (r[f] !== '' && r[f] != null) t[f] = r[f]; });
@@ -333,17 +337,19 @@
         else if (t.group !== gBefore) srcOnly.push(t); // 업무 이름만 바뀜: 저장만(바뀐 일정으로 세지 않음)
         return;
       }
+      if (otherOwner(r)) { others++; return; } // 다른 사람 일은 할 일로 만들지 않음
       const k = key(r);
       if (tomb.has(k) || live.has(k)) return;
       const doc = { id: 't-' + KK.uid(), kind: 'item', noteId: n.id, createdAt: now, updatedAt: now, locked: false, deleted: false, status: r.status || 'todo', doneAt: r.status === 'done' ? now : 0 };
       FIELDS.forEach(f => { doc[f] = r[f] || ''; });
       doc.src = r.src || '';
       doc.group = r.group || '';
+      if (doc.type === 'task') doc.who = 'me';
       S.items.set(doc.id, doc); changed.push(doc); live.add(k); added++;
     });
     db.putMany([n, ...changed, ...[...new Set(srcOnly)].filter(x => !changed.includes(x))]);
     if (KK.board) KK.board.sync(changed);
-    return { added, updated };
+    return { added, updated, others };
   }
 
   let queueRunning = false;

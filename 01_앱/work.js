@@ -307,6 +307,111 @@ window.KK = window.KK || {};
     } finally { grouping = false; render(); }
   }
 
+  /* ---------- 다른 사람 일 (kk-v42) ----------
+     사용자가 맡지 않은 일(다른 사람·부서·기관만 맡은 일)은 할 일로 만들지 않는다(사용자가 고름).
+     - 노트 정리: Claude가 task마다 owner를 붙임 → owner가 다른 사람이면 만들지 않음(app.js)
+     - 회의록: 향후조치마다 mine → false면 할 일로 안 넣음(회의록에는 그대로, minutes.js)
+     - 이미 있는 할 일: 업무 탭 '다른 사람 일 골라내기' → 회의록에서 온 것은 회의록의 담당 기록으로(무료), 노트에서 온 것은 Claude에게 제목·내용만 보내 가림 → 확인 창에서 고른 것만 지움(지운 일은 다시 정리해도 안 생김)
+     - it.who: undefined = 아직 안 봄(kk-v41까지 만든 할 일), 'me' = 내 일, 그 밖 = 다른 사람 이름(찾았지만 아직 안 지움)
+     - 내 이름 = 설정 → 업무보드 연결의 '내 이름'(boardOwner) */
+  const myName = () => String((A().settings && A().settings.boardOwner) || '').trim();
+  const TEAM = /우리\s*(팀|부서|병원)|팀\s*전체|전\s*팀원|팀원\s*(전체|모두)|본원|전원|모두|공동|다\s*같이|^(나|본인|저|팀장님?)$/;
+  // 담당 글이 사용자 일을 뜻하는가(비었거나, 내 이름이 들어 있거나, 우리 팀 전체)
+  function mineOwner(owner) {
+    const o = String(owner || '').trim(), me = myName(), n = s => s.replace(/\s+/g, '');
+    if (!o) return true;
+    if (me && n(o).includes(n(me))) return true;
+    return TEAM.test(o);
+  }
+  const whoOpen = () => [...A().S.items.values()].filter(i => !i.deleted && i.type === 'task' && OPEN.includes(i.status || 'todo') &&
+    i.source !== 'board' && !(i.board && !i.board.gone) && i.who !== 'me');
+  let whoBusy = false, whoFound = [];
+  async function sortOthers() {
+    if (whoBusy) return;
+    const st = A().settings, list = whoOpen().slice(0, 150);
+    if (!list.length) return;
+    whoBusy = true; render();
+    const found = [], ask = [], mark = [];
+    try {
+      // 1) 회의록에서 온 할 일: 회의록의 향후조치 담당으로(Claude 안 씀)
+      const recs = new Map();
+      for (const id of new Set(list.filter(i => i.source === 'minutes' && i.recId).map(i => i.recId))) {
+        try { const r = await db.get(id); if (r) recs.set(id, r); } catch (e) { /* 없으면 아래에서 */ }
+      }
+      const nn = s => String(s || '').replace(/\s+/g, '').toLowerCase();
+      list.forEach(i => {
+        if (i.who && i.who !== 'me') { found.push({ it: i, owner: i.who }); return; } // 정리할 때 이미 찾음
+        if (i.source === 'minutes') {
+          const acts = (recs.get(i.recId) || {}).minutesActions || [];
+          const a = acts.find(a => nn((a.task + (a.owner ? ' (' + a.owner + ')' : '')).slice(0, 80)) === nn(i.title) || nn(i.title).startsWith(nn(a.task)));
+          const tail = String(i.title).match(/\(([^()]{1,30})\)\s*$/);
+          const owner = a ? a.owner : tail ? tail[1].trim() : null;
+          if (owner !== null) {
+            const mine = a && typeof a.mine === 'boolean' ? a.mine : mineOwner(owner);
+            if (mine) { i.who = 'me'; mark.push(i); } else found.push({ it: i, owner: owner || '다른 사람' });
+            return;
+          }
+        }
+        ask.push(i);
+      });
+      // 2) 노트에서 온 할 일: Claude가 제목·내용·원문 구절만 보고 가림
+      let skipped = 0;
+      if (ask.length && st.apiKey && navigator.onLine) {
+        const refs = {};
+        const items = ask.map((i, k) => { const ref = 'w' + (k + 1); refs[ref] = i; return { ref, title: i.title, date: i.date || '', group: gname(i.group), detail: (i.detail || '').replace(/\s+/g, ' ').slice(0, 80), src: (i.src || '').slice(0, 60) }; });
+        const out = await KK.claude.whoItems({ apiKey: st.apiKey, model: st.model, items, me: myName() });
+        const got = new Map(out.map(x => [x.ref, x.owner]));
+        Object.entries(refs).forEach(([ref, i]) => {
+          if (!got.has(ref)) { skipped++; return; }
+          const o = got.get(ref);
+          if (mineOwner(o)) { i.who = 'me'; mark.push(i); } else { i.who = o; mark.push(i); found.push({ it: i, owner: o }); }
+        });
+      } else skipped = ask.length;
+      found.forEach(f => { if (f.it.who !== f.owner) { f.it.who = f.owner; mark.push(f.it); } });
+      if (mark.length) db.putMany([...new Set(mark)]); // 다음에 다시 묻지 않게(Claude 요금)
+      const why = skipped && !st.apiKey ? ' 노트에서 온 ' + skipped + '건은 Claude API 키가 있어야 살펴봐요.' : skipped ? ' ' + skipped + '건은 인터넷이 연결되면 다시 살펴봐요.' : '';
+      if (!found.length) { toast('살펴본 ' + (list.length - skipped) + '건은 모두 내 일이에요.' + why, null, null, 8000); return; }
+      openWho(found, list.length - skipped, why);
+    } catch (e) {
+      const M = { bad_key: 'API 키가 맞지 않아요. 설정에서 키를 확인해 주세요.', offline: '인터넷에 연결되면 다시 눌러 주세요.', rate: '요청이 많거나 사용 한도에 닿았어요. 잠시 뒤 다시 눌러 주세요.', server: 'Claude 서버가 바빠요. 잠시 뒤 다시 눌러 주세요.' };
+      if (mark.length) db.putMany([...new Set(mark)]);
+      if (e.code !== 'cancelled') toast(M[e.code] || '다른 사람 일을 가리지 못했어요: ' + (e.message || '알 수 없는 오류'), null, null, 7000);
+    } finally { whoBusy = false; render(); }
+  }
+  // 확인 창: 다른 사람 일로 보이는 할 일 — 고른 것만 지움
+  function openWho(found, seen, why) {
+    whoFound = found;
+    $('whoInfo').textContent = '할 일 ' + seen + '건을 살펴보니 ' + found.length + '건은 다른 사람이 맡은 일로 보여요. 고른 것을 할 일에서 지워요.' + (myName() ? '' : ' 설정 → 업무보드 연결에 내 이름이 없어 내 이름이 적힌 일도 여기 나올 수 있어요.') + (why || '');
+    const ul = $('whoList'); ul.textContent = '';
+    found.forEach((f, k) => {
+      const i = f.it, sub = [i.date ? md(i.date) + '까지' : '', i.source === 'minutes' ? '회의록' : '노트', gname(i.group)].filter(Boolean).join(' · ');
+      ul.append(h('li', null,
+        h('input', { type: 'checkbox', id: 'who' + k, checked: true }),
+        h('label', { class: 'bt', for: 'who' + k }, i.title, h('small', null, '담당 ' + f.owner), h('span', { class: 'bsub' }, sub)),
+        h('span', null, '')));
+    });
+    $('whoMsg').textContent = '';
+    $('dlgWho').showModal();
+  }
+  $('whoGo').addEventListener('click', () => {
+    const pick = whoFound.filter((f, k) => $('who' + k) && $('who' + k).checked), keep = whoFound.filter(f => !pick.includes(f));
+    if (!pick.length) { $('whoMsg').textContent = '지울 일을 골라 주세요. 모두 내 일이면 「모두 내 일로 두기」를 눌러 주세요.'; return; }
+    const now = Date.now(), save = [];
+    pick.forEach(f => { f.it.deleted = true; f.it.deletedAt = now; f.it.who = f.owner; save.push(f.it); });
+    keep.forEach(f => { f.it.who = 'me'; save.push(f.it); });
+    db.putMany(save);
+    whoFound = []; $('dlgWho').close();
+    const back = () => { pick.forEach(f => { f.it.deleted = false; f.it.deletedAt = 0; f.it.who = 'me'; }); db.putMany(pick.map(f => f.it)); A().renderAll(); if (KK.gcal) KK.gcal.syncSoon(); };
+    A().renderAll(); if (KK.gcal) KK.gcal.syncSoon();
+    toast('다른 사람 일 ' + pick.length + '건을 할 일에서 지웠어요', '되돌리기', back, 9000);
+  });
+  $('whoKeep').addEventListener('click', () => {
+    whoFound.forEach(f => { f.it.who = 'me'; });
+    if (whoFound.length) db.putMany(whoFound.map(f => f.it));
+    whoFound = []; $('dlgWho').close(); render();
+  });
+  $('whoCancel').addEventListener('click', () => { whoFound = []; $('dlgWho').close(); render(); });
+
   /* 업무 고르기 창: { item } 그 일의 업무 바꾸기 / { name } 묶음 이름 바꾸기·합치기·풀기 */
   let gCtx = null;
   function openGroup(ctx) {
@@ -398,7 +503,7 @@ window.KK = window.KK || {};
       const wk = D.ymd(D.addDays(new Date(), 6));
       const late = open.filter(i => viewStatus(i, today) === 'late');
       const active = open.filter(i => i.status !== 'hold' && !late.includes(i));
-      const by = workBy(), ng = notGrouped().length;
+      const by = workBy(), ng = notGrouped().length, nw = whoOpen().length;
       const pick = v => { A().settings.workBy = v; A().saveSettings(); render(); };
       left.append(h('div', { class: 'wtools' },
         h('h3', null, '할 일', h('b', null, open.length)),
@@ -406,7 +511,9 @@ window.KK = window.KK || {};
           h('button', { type: 'button', 'aria-pressed': String(by === 'group'), onclick: () => pick('group') }, '업무별'),
           h('button', { type: 'button', 'aria-pressed': String(by === 'date'), onclick: () => pick('date') }, '기한별')),
         by === 'group' && (ng || grouping) ? h('button', { type: 'button', class: 'btn', disabled: grouping, title: '아직 업무가 정해지지 않은 할 일의 제목·내용을 Claude에게 보내 업무별로 묶어요', onclick: groupNow },
-          grouping ? '묶는 중…' : '업무별로 묶기 · ' + ng) : null));
+          grouping ? '묶는 중…' : '업무별로 묶기 · ' + ng) : null,
+        nw || whoBusy ? h('button', { type: 'button', class: 'btn', disabled: whoBusy, title: '남은 할 일 중 다른 사람이 맡은 일을 찾아요. 회의록에서 온 것은 담당 기록으로, 노트에서 온 것은 제목·내용을 Claude에게 보내 가려요', onclick: sortOthers },
+          whoBusy ? '살펴보는 중…' : '다른 사람 일 골라내기 · ' + nw) : null));
       const parts = (by === 'group' ? groupParts(open, work, today, rk, byDate) : [
         section('기한 지남', late, today, true),
         section('이번 주', active.filter(i => i.date && i.date <= wk), today, true),
@@ -492,5 +599,5 @@ window.KK = window.KK || {};
       h('button', { class: 'linkbtn', style: 'margin-left:0', 'aria-label': '안내 닫기', onclick: () => { n.carryHidden = true; db.put(n); renderCarry(); } }, '닫기'));
   }
 
-  KK.work = { init, rollover, render, renderCarry, processMonths, queueMonth, show, ym, curYM, mon, monthLabel, monthText, groupNames, groupBtn, openGroup };
+  KK.work = { init, rollover, render, renderCarry, processMonths, queueMonth, show, ym, curYM, mon, monthLabel, monthText, groupNames, groupBtn, openGroup, myName, mineOwner, sortOthers };
 })();

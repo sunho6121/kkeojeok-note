@@ -22,7 +22,7 @@ window.KK = window.KK || {};
         items: {
           type: 'object',
           additionalProperties: false,
-          required: ['ref', 'type', 'status', 'title', 'date', 'time', 'endTime', 'place', 'to', 'priority', 'detail', 'src', 'group'],
+          required: ['ref', 'type', 'status', 'title', 'date', 'time', 'endTime', 'place', 'to', 'priority', 'detail', 'src', 'group', 'owner'],
           properties: {
             ref: { type: 'string' },
             type: { type: 'string', enum: ['event', 'task', 'notice', 'memo'] },
@@ -37,6 +37,7 @@ window.KK = window.KK || {};
             detail: { type: 'string' },
             src: { type: 'string' },
             group: { type: 'string' },
+            owner: { type: 'string' }, // task를 맡은 다른 사람(사용자 일이면 '') — 앱이 다른 사람 일은 할 일로 안 만듦(kk-v42)
           },
         },
       },
@@ -69,13 +70,14 @@ window.KK = window.KK || {};
     return rules.join('\n');
   }
 
-  function buildPrompt(text, att, existing, groups) {
+  function buildPrompt(text, att, existing, groups, me) {
     const cal = KK.date.calendarText();
     return [
       '아래는 사용자가 태블릿의 한 노트에 계속 이어 쓰는 메모야. 메모 전체를 읽고 일정과 할 일을 정리해 줘.',
       '이 노트에서 전에 정리한 일정 목록도 함께 줄게. 새로 만들기보다 기존 일정을 최신 상태로 고쳐 가는 게 목적이야.',
       '',
       '지금: ' + cal.now + ' (한국 시간)',
+      '사용자 이름: ' + (me || '(모름 — "나·내가"로 적혔거나 담당이 없는 일을 사용자 일로 봐)'),
       '이번 주: ' + cal.thisWeek,
       '다음 주: ' + cal.nextWeek,
       '날짜 참고표:',
@@ -86,6 +88,9 @@ window.KK = window.KK || {};
       '- 시간은 24시간제 HH:MM. "오후 2시" → "14:00", "아침 9시 반" → "09:30". 시간이 없으면 "".',
       '- 시간이나 장소가 정해진 약속·회의·예약·행사는 type "event".',
       '- 해야 할 일, 마감, 제출, 연락할 일은 type "task". 마감일이 있으면 date에 넣어.',
+      '- task는 사용자가 할 일만이야. owner: 사용자 일이면 "", 다른 사람·부서·기관만 맡은 일이면 그 이름(예: "김주임", "기획팀", "울산시"). 앱은 owner가 있는 task를 할 일로 만들지 않아.',
+      '- 담당이 적혀 있지 않거나 "나·내가", 사용자 이름, 우리 팀·팀 전체가 할 일은 사용자 일(owner ""). 다른 사람에게 요청·지시·전달할 일은 notice. 다른 사람 일의 결과를 받거나 확인·챙기는 일(예: "김주임에게 명단 받기", "기획팀 회신 확인")은 사용자 task(owner ""). 확실하지 않으면 owner "".',
+      '- task가 아니면 owner는 "".',
       '- 메모에 없는 내용은 지어내지 마. 알 수 없는 칸은 "" 로 둬.',
       '- 급하다는 표현(급함, 꼭, 중요, !!, ★)이 있으면 priority "high", 아니면 "normal".',
       '- 다른 사람에게 알려야 할 내용(공지, 지시·요청 전달, "○○에게 전달", "공유할 것", "안내", "전달사항")은 type "notice". to에 대상(사람·부서·전체 등)을, date에 전달 기한이 있으면 넣어. 같은 대상에게 전할 내용이 여러 개면 하나씩 따로.',
@@ -191,7 +196,7 @@ window.KK = window.KK || {};
     summary: STRS,
     agenda: { type: 'array', items: obj({ title: STR, points: { type: 'array', items: obj({ text: STR, subs: STRS }) } }) },
     decisions: STRS,
-    actions: { type: 'array', items: obj({ task: STR, owner: STR, due: STR, dueDate: STR }) },
+    actions: { type: 'array', items: obj({ task: STR, owner: STR, due: STR, dueDate: STR, mine: { type: 'boolean' } }) },
     next: STR,
     attachments: STRS,
   });
@@ -210,6 +215,7 @@ window.KK = window.KK || {};
       '- 일시: ' + v(meta.when),
       '- 장소: ' + v(meta.place),
       '- 참석자: ' + v(meta.attendees),
+      '- 녹음한 사용자 이름: ' + ((meta.me && String(meta.me).trim()) || '(모름)'),
       '',
       '오늘: ' + cal.now + ' (한국 시간). 회의 날짜: ' + (meta.date || '알 수 없음') + '. "다음 주 금요일" 같은 말은 회의 날짜를 기준으로 계산해.',
       '날짜 참고표:',
@@ -233,6 +239,7 @@ window.KK = window.KK || {};
       '- agenda의 title은 안건 이름만(번호 없이). points.text와 subs 앞에 ○, -, 번호 같은 기호를 붙이지 마.',
       '- decisions: 회의에서 정해진 것만. 안건을 모르는 사람도 무엇에 대한 결정인지 알 수 있게 대상을 넣어 한 문장으로(예: "OO 사업 2차 회의 12. 5.(금) 개최로 확정"). 없으면 [].',
       '- actions: 누가 언제까지 무엇을 하기로 했는지. task는 무엇에 대한 일인지 드러나게 짧게(예: "OO 회의자료 초안 작성"), owner는 담당(부서·사람), due는 기한("11. 14.(금)"처럼), dueDate는 같은 기한을 YYYY-MM-DD로. 모르는 칸은 "".',
+      '- actions의 mine: 사용자나 사용자 팀(우리 팀·팀 전체)이 맡은 일, 담당이 정해지지 않은 일이면 true. 다른 사람·부서·기관만 맡은 일이면 false. 사용자 이름을 모르면 true. 앱은 mine이 true인 일만 사용자 할 일로 넣어(회의록에는 모두 적혀).',
       '- next: 다음 회의 일정이 나오면 한 줄로, 없으면 "".',
       '- attachments: 회의에서 나눠 준 자료나 참고한 문서 이름. 없으면 [].',
       '- title: 사용자가 회의명을 적었으면 그대로, 아니면 글에서 알 수 있는 회의 이름(30자 이내). "회의록"이라는 말은 붙이지 마.',
@@ -409,18 +416,18 @@ window.KK = window.KK || {};
           points: arr(a && a.points).map(p => ({ text: str(p && p.text), subs: strs(p && p.subs) })).filter(p => p.text || p.subs.length),
         })).filter(a => a.title || a.points.length),
         decisions: strs(r.decisions),
-        actions: arr(r.actions).map(a => ({ task: str(a && a.task), owner: str(a && a.owner), due: str(a && a.due), dueDate: KK.date.isValid(str(a && a.dueDate)) ? str(a.dueDate) : '' })).filter(a => a.task),
+        actions: arr(r.actions).map(a => ({ task: str(a && a.task), owner: str(a && a.owner), due: str(a && a.due), dueDate: KK.date.isValid(str(a && a.dueDate)) ? str(a.dueDate) : '', mine: !(a && a.mine === false) })).filter(a => a.task),
         next: str(r.next),
         attachments: strs(r.attachments),
       };
     },
 
     /* file: 삼성 노트에서 가져온 파일 {kind:'document'|'image', media_type, data(base64)} */
-    async organize({ apiKey, model, effort, text, imageB64, file, existing, groups, signal }) {
+    async organize({ apiKey, model, effort, text, imageB64, file, existing, groups, me, signal }) {
       const content = [];
       if (file) content.push({ type: file.kind === 'document' ? 'document' : 'image', source: { type: 'base64', media_type: file.media_type, data: file.data } });
       if (imageB64) content.push({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: imageB64 } });
-      content.push({ type: 'text', text: buildPrompt(text, { ink: !!imageB64, file: !!file }, existing, groups) });
+      content.push({ type: 'text', text: buildPrompt(text, { ink: !!imageB64, file: !!file }, existing, groups, me) });
       const out = await call({
         apiKey, model, effort, content, signal, withSchema: true,
         useFallback: FALLBACK_MODELS.includes(model),
@@ -448,6 +455,7 @@ window.KK = window.KK || {};
           detail: str(it && it.detail).slice(0, 200),
           src: str(it && it.src).slice(0, 120), // 노트 원문 구절(고칠 때 취소선 긋는 곳)
           group: str(it && it.group).slice(0, 30), // 업무 이름(업무 탭에서 묶음)
+          owner: it && it.type === 'task' ? str(it.owner).slice(0, 40) : '', // 다른 사람이 맡은 일(kk-v42)
         })).filter(it => it.title),
       };
     },
@@ -476,6 +484,29 @@ window.KK = window.KK || {};
       if (out.stop === 'max_tokens') throw fail('bad_output', '결과가 잘렸어요');
       const r = parseJSON(out.text);
       return (Array.isArray(r.groups) ? r.groups : []).map(g => ({ ref: String(g && g.ref || '').trim(), group: String(g && g.group || '').trim().slice(0, 30) })).filter(g => g.ref);
+    },
+    /* 이미 있는 할 일 중 다른 사람이 맡은 일 가리기(업무 탭 '다른 사람 일 골라내기', kk-v42). 제목·내용·원문 구절만 보냄 */
+    async whoItems({ apiKey, model, items, me, signal }) {
+      const text = [
+        '아래는 사용자의 할 일 목록이야. 각 항목을 누가 해야 하는 일인지 가려 줘.',
+        '사용자 이름: ' + (me || '(모름)'),
+        '',
+        '규칙',
+        '- owner: 사용자가 할 일이면 "", 다른 사람·부서·기관만 맡은 일이면 그 이름(예: "김주임", "기획팀", "울산시").',
+        '- 담당이 적혀 있지 않거나 "나·내가", 사용자 이름, 우리 팀·팀 전체가 할 일은 사용자 일("").',
+        '- 다른 사람에게 요청·지시·전달하거나, 다른 사람 일의 결과를 받거나 확인·챙기는 일(예: "김주임에게 명단 받기", "기획팀 회신 확인")은 사용자 일("").',
+        '- 제목 끝 괄호 안의 이름(예: "자료 정리 (기획팀)")은 회의에서 정한 담당이야.',
+        '- 확실하지 않으면 사용자 일("")로 둬. 목록에 없는 내용은 지어내지 마. 모든 ref를 한 번씩 돌려줘.',
+        '',
+        '항목 (번호 | 제목 | 기한 | 업무 | 내용 | 노트 원문):',
+        items.map(i => [i.ref, i.title, i.date || '-', i.group || '-', i.detail || '-', i.src || '-'].join(' | ')).join('\n'),
+      ].join('\n');
+      const schema = { type: 'object', additionalProperties: false, required: ['who'], properties: { who: { type: 'array', items: {
+        type: 'object', additionalProperties: false, required: ['ref', 'owner'], properties: { ref: { type: 'string' }, owner: { type: 'string' } } } } } };
+      const out = await call({ apiKey, model, effort: 'medium', signal, schema, maxTokens: 8000, content: [{ type: 'text', text }], useFallback: FALLBACK_MODELS.includes(model) });
+      if (out.stop === 'max_tokens') throw fail('bad_output', '결과가 잘렸어요');
+      const r = parseJSON(out.text);
+      return (Array.isArray(r.who) ? r.who : []).map(g => ({ ref: String(g && g.ref || '').trim(), owner: String(g && g.owner || '').trim().slice(0, 40) })).filter(g => g.ref);
     },
     async test({ apiKey, model }) {
       const out = await call({ apiKey, model, effort: 'low', content: [{ type: 'text', text: '연결 확인이야. "확인"이라고만 답해.' }], maxTokens: 2000 });
